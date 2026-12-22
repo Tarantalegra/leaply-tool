@@ -59,14 +59,14 @@ a { color: var(--gold); }
 }
 .btn.secondary { background: var(--card2); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
 .btn:hover { filter: brightness(1.06); }
-input[type=date], input[type=number], input[type=url], textarea, select {
+input[type=date], input[type=number], input[type=url], input[type=text], textarea, select {
   min-height: 44px; background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
   padding: 0 12px; font: inherit; font-variant-numeric: tabular-nums;
 }
 input[type=number] { width: 110px; text-align: right; }
 .sheet-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-top: 16px; }
 .sheet-row label { flex: 1 1 360px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.sheet-row input[type=url] { width: 100%; }
+.sheet-row input[type=url], input[type=text] { width: 100%; }
 textarea { width: 100%; padding: 10px 12px; min-height: 84px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 
 /* дані */
@@ -287,6 +287,11 @@ details.card > summary > *:not(h2) { min-width: 0; }
   .adset-sub { overflow-wrap: anywhere; }
 }
 
+.ctrl-hint { color: var(--muted); font-size: 12px; line-height: 1.45; max-width: 520px; margin-top: 6px; }
+.tgt-kind { display: block; font-size: 11px; color: var(--muted); line-height: 1.2; }
+.banner.neutral-banner { border-color: var(--line); background: var(--card); }
+.banner.neutral-banner .ico { background: var(--card2); color: var(--muted); }
+
 </style>
 </head>
 <body>
@@ -298,7 +303,8 @@ details.card > summary > *:not(h2) { min-width: 0; }
     </div>
     <div class="ctrls">
       <div class="ctrl-group"><span class="ctrl-label">Множник доходу з продовжень</span>
-        <div class="pills" id="multPills"></div></div>
+        <div class="pills" id="multPills"></div>
+        <div class="ctrl-hint" id="multHint">1,0 — лише перша оплата (базове припущення). "Свій" — якщо знаєте реальний множник доходу з продовженнями. Скільки потрібно кожному адсету до +30% — колонка "Потрібний множник".</div></div>
       <div class="ctrl-group"><span class="ctrl-label">Період</span>
         <div class="pills" id="periodPills"></div></div>
       <div class="ctrl-group"><span class="ctrl-label">Свій період</span>
@@ -365,6 +371,8 @@ details.card > summary > *:not(h2) { min-width: 0; }
   <section class="card" aria-label="Пороги"><h2>Пороги (CONFIG)</h2>
     <div class="muted" style="margin-bottom:10px">Змініть число - рішення й лічильники перерахуються одразу. Ці самі ключі приймає CLI в <span class="mono">--config</span>.</div>
     <div class="cfg-grid" id="cfg"></div>
+    <div class="sheet-row" style="margin-top:14px"><label>Акаунти із забороною US (через кому) <span class="muted">- додатково до тих, у назві яких є «noUS»</span>
+      <input type="text" id="complAcc" placeholder="наприклад M1_EU, M3_WW" autocomplete="off" spellcheck="false" aria-label="Акаунти із забороною US"></label></div>
     <div style="margin-top:12px"><button class="btn secondary" id="btnReset" type="button">Скинути пороги</button></div>
   </section>
 
@@ -395,7 +403,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
   const DEFAULTS = {
     targetNetRoi: 0.30,            // ціль компанії: net ROI >= +30%
     reconTolerance: 0.01,          // попередження, якщо country vs daily розходяться > 1% на акаунт за період
-    complianceAccount: 'A1_WW_noUS',
+    complianceAccounts: '',        // акаунти із забороною US, вручну (через кому). Автоматично додаються акаунти, чия назва містить "noUS"
     complianceCountry: 'US',
     incompleteDay: 'auto'          // 'auto' = остання дата в даних; 'YYYY-MM-DD'; null = нічого не виключати
   };
@@ -664,8 +672,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
       netRoi: s.spend_usd === 0 ? null : s.revenue_net_usd / s.spend_usd - 1,
       grossRoi: s.spend_usd === 0 ? null : s.revenue_gross_usd / s.spend_usd - 1,
       cpa: div(s.spend_usd, s.payers),
-      cpi: div(s.spend_usd, s.installs), // зведення (усього / канал / акаунт): як у брифі, spend / installs усіх рядків
-      cpiApp: div(s.app_spend, s.app_installs), // лише рядки app_install; на рівні адсета саме він іде в `cpi`
+      cpi: div(s.app_spend, s.app_installs), // CPI лише по рядках app_install (і в адсеті, і в зведенні); немає таких рядків або 0 інсталів - н/д
       ctr: div(s.clicks, s.impressions),
       cpm: s.impressions === 0 ? null : s.spend_usd / s.impressions * 1000,
       netPerPayer: div(s.revenue_net_usd, s.payers)
@@ -712,8 +719,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
         prev: pm,
         prevDays: ps ? ps.days : 0, prevLength: prevLen, prevComplete: ps ? ps.days >= prevLen : false,
         lastDate: rs.reduce((x, r) => (r.date > x ? r.date : x), ''),
-        dynamics: pm ? dynamics(m, pm) : { netRoiDeltaPp: null, ctrRelChange: null, cpmRelChange: null },
-        cpi: m.cpiApp // CPI адсета лише для app_install; для web - н/д (у web-воронці оплата до інсталу)
+        dynamics: pm ? dynamics(m, pm) : { netRoiDeltaPp: null, ctrRelChange: null, cpmRelChange: null }
       }));
     }
     return out.sort((a, b) => a.account.localeCompare(b.account) || a.adset.localeCompare(b.adset));
@@ -752,23 +758,37 @@ details.card > summary > *:not(h2) { min-width: 0; }
   }
 
   // ---------- Комплаєнс і звірка ----------
-  // US-витрати в A1: за період і за весь експорт (з/без неповного дня). Джерело - country_breakdown (≈, не збігається з daily до цента).
-  function complianceUs(countryRows, period, incompleteDay, opts) {
+  // Акаунти із забороною US: за назвою (містить "noUS", без урахування регістру) + вручну заданий список (рядок через кому або масив).
+  // Береться лише те, що є в даних; вручну названий акаунт, якого в даних немає, повертається окремо (notInData) - про нього не можна казати «витрат немає».
+  function complianceAccountList(accountsInData, manual) {
+    const present = [...new Set(accountsInData)].sort();
+    const typed = (Array.isArray(manual) ? manual : String(manual || '').split(',')).map(s => String(s).trim()).filter(Boolean);
+    const auto = present.filter(a => /nous/i.test(a));
+    const manualInData = typed.filter(a => present.includes(a)), notInData = typed.filter(a => !present.includes(a));
+    return { auto, manual: typed, accounts: [...new Set(auto.concat(manualInData))], notInData: [...new Set(notInData)] };
+  }
+
+  // US-витрати в акаунтах із забороною: за період і за весь експорт (з/без неповного дня). Джерело - country_breakdown (≈, не збігається з daily до цента).
+  // applicable = false, якщо таких акаунтів немає (перевірка не застосовується). dailyRows - щоб знайти акаунти й там, де їх немає в country.
+  function complianceUs(countryRows, period, incompleteDay, opts, dailyRows) {
     const o = Object.assign({}, DEFAULTS, opts);
-    const us = countryRows.filter(r => r.account === o.complianceAccount && r.country === o.complianceCountry);
-    const sum = rs => rs.reduce((a, r) => a + r.spend_usd, 0);
+    const manual = o.complianceAccounts !== undefined && o.complianceAccounts !== '' ? o.complianceAccounts : (o.complianceAccount || '');
+    const L = complianceAccountList((countryRows || []).map(r => r.account).concat((dailyRows || []).map(r => r.account)), manual);
+    const us = (countryRows || []).filter(r => L.accounts.includes(r.account) && r.country === o.complianceCountry);
+    const sum = rs => rs.reduce((x, r) => x + r.spend_usd, 0);
     const inP = us.filter(r => inPeriod(r, period));
-    const allWith = us;
     const allWithout = incompleteDay ? us.filter(r => r.date !== incompleteDay) : us;
     const incl = incompleteDay ? sum(us.filter(r => r.date === incompleteDay)) : 0;
+    const perAccount = L.accounts.map(acc => ({ account: acc, period: sum(inP.filter(r => r.account === acc)), allExport: sum(us.filter(r => r.account === acc)) }));
     return {
-      account: o.complianceAccount, country: o.complianceCountry, source: 'country_breakdown',
+      applicable: L.accounts.length > 0, accounts: L.accounts, account: L.accounts.join(', '), autoAccounts: L.auto, manualAccounts: L.manual, notInData: L.notInData,
+      perAccount, country: o.complianceCountry, source: 'country_breakdown',
       approximate: true,
       note: '≈ сума з country_breakdown; не збігається з daily_by_adset до цента (див. звірку spend)',
       period: sum(inP), periodDays: new Set(inP.map(r => r.date)).size,
-      allExport: sum(allWith), allExportWithoutIncompleteDay: sum(allWithout),
+      allExport: sum(us), allExportWithoutIncompleteDay: sum(allWithout),
       incompleteDay, incompleteDaySpend: incl,
-      flag: sum(inP) > 0 || sum(allWith) > 0
+      flag: sum(inP) > 0 || sum(us) > 0
     };
   }
 
@@ -801,7 +821,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
       byAccount: summaryBy(dailyRows, period, r => r.account, o.targetNetRoi),
       adsets: adsetTable(dailyRows, period, o.targetNetRoi),
       inactive: inactiveAdsets(dailyRows, period),
-      compliance: complianceUs(countryRows, period, incompleteDay, o),
+      compliance: complianceUs(countryRows, period, incompleteDay, o, dailyRows),
       reconciliation: reconcileSpend(dailyRows, countryRows, period, o.reconTolerance)
     };
   }
@@ -867,7 +887,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
     parseCsv, decodeBytes, detectDelimiter, readTable, autoMap, detectKind, buildTable,
     isIsoDate, dataRange, resolveIncompleteDay, defaultPeriod, previousPeriod, daysBetween,
     sumRows, eventOf, metrics, targetCpa, dynamics, adsetTable, summaryBy, inactiveAdsets,
-    complianceUs, reconcileSpend, analyze
+    complianceUs, complianceAccountList, reconcileSpend, analyze
   };
 });
 
@@ -898,7 +918,8 @@ details.card > summary > *:not(h2) { min-width: 0; }
     minPrevDays: 4,             // менше днів у попередньому періоді -> динаміка н/д
     inactiveLastDays: 1,        // адсет без рядків в останні N днів періоду -> "Неактивний", без статусу
     scaleStepPct: 20,           // рекомендований крок бюджету для SCALE, % на день
-    optimizeBudgetCutPct: 20    // WATCH "оптимізувати": бюджет -20% (автоправило з лекції)
+    optimizeBudgetCutPct: 20,   // WATCH "оптимізувати": бюджет -20% (автоправило з лекції)
+    ownTargetMinPayers: 10      // від скількох платників адсет має ВЛАСНИЙ цільовий CPA (його net на платника); менше - середній (глобальний за період)
   };
   const EPS = 1e-9;
 
@@ -968,7 +989,13 @@ details.card > summary > *:not(h2) { min-width: 0; }
       const fcNet = a.revenueNet * M;
       const fcRoi = a.spend === 0 ? null : fcNet / a.spend - 1;
       const neededMultiplier = a.revenueNet > 0 ? (1 + T) * a.spend / a.revenueNet : null;
-      const cpaRatio = (a.cpa !== null && targetCpa !== null) ? a.cpa / targetCpa : null;
+      // Власний цільовий CPA адсета = його прогнозний net на платника / (1 + ціль), якщо платників >= ownTargetMinPayers;
+      // інакше середній (глобальний). Смуги CPA (1.3×, 2.0×) рахуються від того, що використано. STOP-б і мін. бюджет навчання - завжди від середнього.
+      const ownTarget = (a.payers >= C.ownTargetMinPayers && fcNet > 0) ? (fcNet / a.payers) / (1 + T) : null;
+      const targetUsed = ownTarget !== null ? ownTarget : targetCpa;
+      const targetKind = ownTarget !== null ? 'власний' : 'середній';
+      const tgtText = (ownTarget !== null ? 'власного' : 'середнього') + ' цільового ' + usd(targetUsed);
+      const cpaRatio = (a.cpa !== null && targetUsed !== null) ? a.cpa / targetUsed : null;
       const events = a.events;
       const learned = events >= N;
       const isApp = a.objective === 'app_install';
@@ -1022,7 +1049,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
         status = 'STOP';
         if (stopA) {
           rule = 'STOP-а';
-          reason = `CPA ${usd(a.cpa)} = ${mult(cpaRatio)} цільового ${usd(targetCpa)} (поріг ≥ ${mult(C.stopCpaMultiple)}) і подій (${evName}) ${num(events)} ≥ ${N}.`;
+          reason = `CPA ${usd(a.cpa)} = ${mult(cpaRatio)} ${tgtText} (поріг ≥ ${mult(C.stopCpaMultiple)}) і подій (${evName}) ${num(events)} ≥ ${N}.`;
         } else {
           rule = 'STOP-б';
           reason = `0 платників при spend ${usd(a.spend)} ≥ ${C.stopNoPayerSpendMultiple}× цільового CPA (${usd(C.stopNoPayerSpendMultiple * targetCpa)}).`;
@@ -1042,8 +1069,8 @@ details.card > summary > *:not(h2) { min-width: 0; }
       } else if (watchOpt) {
         status = 'WATCH'; subtype = 'optimize'; rule = 'WATCH-оптимізувати';
         reason = watchByCpa
-          ? `Подій ${num(events)} ≥ ${N}; CPA ${usd(a.cpa)} = ${mult(cpaRatio)} цільового ${usd(targetCpa)} (смуга від ${mult(C.watchCpaMultiple)} до ${mult(C.stopCpaMultiple)}).`
-          : `Подій ${num(events)} ≥ ${N}; прогнозний net ROI ${pct(fcRoi)} < 0 (CPA ${mult(cpaRatio)} цільового, нижче ${mult(C.watchCpaMultiple)}).`;
+          ? `Подій ${num(events)} ≥ ${N}; CPA ${usd(a.cpa)} = ${mult(cpaRatio)} ${tgtText} (смуга від ${mult(C.watchCpaMultiple)} до ${mult(C.stopCpaMultiple)}).`
+          : `Подій ${num(events)} ≥ ${N}; прогнозний net ROI ${pct(fcRoi)} < 0 (CPA ${mult(cpaRatio)} ${tgtText}, нижче ${mult(C.watchCpaMultiple)}).`;
         if (watchByCpa && watchByRoi) reason += ` Прогнозний net ROI ${pct(fcRoi)} < 0.`;
         action = `Оптимізувати: бюджет -${C.optimizeBudgetCutPct}%, нові креативи.`;
         if (scaleByRoi) conflict = `За ROI це SCALE (прогнозний ROI ${pct(fcRoi)} ≥ ${pct(T, 0)}), але CPA ${mult(cpaRatio)} у смузі WATCH.`;
@@ -1055,7 +1082,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
         status = 'KEEP'; rule = scaleByRoi ? 'KEEP (SCALE заблоковано ↓)' : 'KEEP';
         reason = scaleByRoi
           ? `Прогнозний net ROI ${pct(fcRoi)} ≥ ${pct(T, 0)} і подій ${num(events)} ≥ ${N}, але є прапорець ↓ - SCALE заблоковано.`
-          : `Подій ${num(events)} ≥ ${N}; прогнозний net ROI ${pct(fcRoi)}: в плюсі, але нижче цілі ${pct(T, 0)}; CPA ${mult(cpaRatio)} цільового (< ${mult(C.watchCpaMultiple)}).`;
+          : `Подій ${num(events)} ≥ ${N}; прогнозний net ROI ${pct(fcRoi)}: в плюсі, але нижче цілі ${pct(T, 0)}; CPA ${mult(cpaRatio)} ${tgtText} (< ${mult(C.watchCpaMultiple)}).`;
         action = 'Тримати.';
       }
 
@@ -1064,7 +1091,7 @@ details.card > summary > *:not(h2) { min-width: 0; }
         days: a.days, spend: a.spend, payers: a.payers, installs: a.installs, events,
         netRevenue: a.revenueNet, forecastNetRevenue: fcNet,
         netRoi: a.netRoi, forecastNetRoi: fcRoi, grossRoi: a.grossRoi,
-        cpa: a.cpa, cpaVsTarget: cpaRatio, cpi: a.cpi, ctr: a.ctr, cpm: a.cpm,
+        cpa: a.cpa, cpaVsTarget: cpaRatio, targetCpa: targetUsed, targetCpaKind: targetKind, cpi: a.cpi, ctr: a.ctr, cpm: a.cpm,
         neededMultiplier,
         trend: { roiDeltaPp: t.roiDeltaPp, ctrRelChange: t.ctrRel, cpmRelChange: t.cpmRel, label: t.label, isNew: t.isNew, prevDays: a.prevDays, prevLength: a.prevLength, medianOthersPp: med },
         trendFlag, trendText, trendNote,
@@ -1195,7 +1222,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
   const state = {
     daily: null, country: null, sources: { daily: '', country: '' },
     multiplier: 1.0, preset: 'last7', start: null, end: null,
-    channel: 'ALL', status: 'ALL', allCols: false,
+    channel: 'ALL', status: 'ALL', allCols: false, complianceAccounts: '',
     cfg: Object.assign({}, R.CONFIG)
   };
   window.__state = state;
@@ -1215,11 +1242,12 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
     ['minPrevDays', 'Мін. днів попереднього періоду', 'менше - динаміка н/д', 'дн.', 1, 1],
     ['inactiveLastDays', 'Неактивний: без рядків в останні', 'дні періоду', 'дн.', 1, 1],
     ['scaleStepPct', 'Крок SCALE', 'стартовий; бюджет, % на день', '%', 1, 5],
-    ['optimizeBudgetCutPct', 'WATCH «оптимізувати»: бюджет', 'зниження, %', '%', 1, 5]
+    ['optimizeBudgetCutPct', 'WATCH «оптимізувати»: бюджет', 'зниження, %', '%', 1, 5],
+    ['ownTargetMinPayers', 'Власний цільовий CPA від платників', 'менше - береться середній по даних за період', 'плат.', 1, 1]
   ];
 
   // Межі значень: [мінімум, чи ціле]. Решта порогів - не менше 0.
-  const CLAMP = { ltvMultiplier: [0.05, false], learningWindowDays: [1, true], eventsThreshold: [1, true], minPrevDays: [1, true], inactiveLastDays: [1, true] };
+  const CLAMP = { ltvMultiplier: [0.05, false], learningWindowDays: [1, true], eventsThreshold: [1, true], minPrevDays: [1, true], inactiveLastDays: [1, true], ownTargetMinPayers: [1, true] };
 
   // ---------- розрахунок ----------
   function compute() {
@@ -1231,7 +1259,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
     else if (state.preset === 'first7') period = { start: range.min, end: addDays(range.min, 6) > range.max ? range.max : addDays(range.min, 6) };
     else if (state.preset === 'all') period = { start: range.min, end: inc && range.max >= inc ? addDays(inc, -1) : range.max };
     else period = E.defaultPeriod(state.daily, inc, 7);
-    const analysis = E.analyze(state.daily, state.country || [], { start: period.start, end: period.end, targetNetRoi: state.cfg.targetNetRoi, incompleteDay: 'auto' });
+    const analysis = E.analyze(state.daily, state.country || [], { start: period.start, end: period.end, targetNetRoi: state.cfg.targetNetRoi, incompleteDay: 'auto', complianceAccounts: state.complianceAccounts });
     const cfg = Object.assign({}, state.cfg, { ltvMultiplier: state.multiplier });
     return { analysis, D: R.decide(analysis, cfg), period, range };
   }
@@ -1239,7 +1267,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
 
   // ---------- рендер ----------
   function buildControls() {
-    const mults = [1.0, 1.3];
+    const mults = [1.0];
     $('multPills').innerHTML = mults.map(m => `<button class="pill" type="button" data-mult="${m}">${m.toFixed(1)}×</button>`).join('')
       + `<input type="number" id="multCustom" step="0.05" min="0.1" aria-label="Свій множник" placeholder="свій" style="width:84px">`;
     const presets = [['last7', 'Останні 7 повних днів'], ['first7', 'Перші 7 днів даних'], ['all', 'Усі повні дні']];
@@ -1253,7 +1281,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
   // оновлення станів на місці (елементи не пересоздаються, тож CSS-переходи спрацьовують)
   function syncControls(res) {
     $('multPills').querySelectorAll('[data-mult]').forEach(b => b.setAttribute('aria-pressed', String(state.multiplier === parseFloat(b.dataset.mult))));
-    const mc = $('multCustom'); if (document.activeElement !== mc) mc.value = [1.0, 1.3].includes(state.multiplier) ? '' : state.multiplier;
+    const mc = $('multCustom'); if (document.activeElement !== mc) mc.value = state.multiplier === 1.0 ? '' : state.multiplier;
     $('periodPills').querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(state.preset === b.dataset.preset)));
     $('dStart').value = res.period.start; $('dEnd').value = res.period.end;
     if (res.range) { $('dStart').min = $('dEnd').min = res.range.min; $('dStart').max = $('dEnd').max = res.range.max; }
@@ -1263,14 +1291,17 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
   function renderBanner(C) {
     const el = $('banner');
     let html;
-    if (!C || !state.country) html = `<div class="banner"><span class="ico">!</span><div><b>COMPLIANCE: перевірити неможливо</b><div class="muted">Не завантажено country_breakdown - витрати на US в A1_WW_noUS не видно.</div></div></div>`;
-    else if (!C.flag) html = `<div class="banner ok-banner"><span class="ico">✓</span><div><b>COMPLIANCE: витрат на ${C.country} в ${C.account} немає</b></div></div>`;
+    const missing = C && C.notInData && C.notInData.length ? `<div class="muted">Акаунта(ів) ${C.notInData.map(esc).join(', ')} немає в даних - для нього перевірки немає.</div>` : '';
+    if (!C || !state.country) html = `<div class="banner"><span class="ico">!</span><div><b>COMPLIANCE: перевірити неможливо</b><div class="muted">Не завантажено country_breakdown - витрати на US в акаунтах із забороною US не видно.</div></div></div>`;
+    else if (!C.applicable) html = `<div class="banner neutral-banner"><span class="ico">i</span><div><b>COMPLIANCE: перевірка не застосовується</b><div class="muted">Акаунтів із забороною US не знайдено - перевірка не застосовується. Вкажіть акаунти вручну, якщо треба.</div>${missing}</div></div>`;
+    else if (!C.flag) html = `<div class="banner ok-banner"><span class="ico">✓</span><div><b>COMPLIANCE: витрат на ${esc(C.country)} в ${esc(C.account)} немає</b>${missing}</div></div>`;
     else html = `<div class="banner" role="alert"><span class="ico">!</span><div>
       <b>COMPLIANCE: витрати на ${esc(C.country)} в ${esc(C.account)} (мають бути $0)</b>
       <div class="nums"><span>За вибраний період: <b class="mono">≈ ${F.usd(C.period)}</b></span>
       <span>За весь експорт${C.incompleteDay ? ' без неповного дня ' + esc(C.incompleteDay) : ''}: <b class="mono">≈ ${F.usd(C.allExportWithoutIncompleteDay)}</b></span>
       ${C.incompleteDay ? `<span>З неповним днем: <b class="mono">≈ ${F.usd(C.allExport)}</b> (з них ${esc(C.incompleteDay)}: ${F.usd(C.incompleteDaySpend)})</span>` : ''}</div>
-      <div class="src">≈ Джерело - country_breakdown. Він не збігається з daily_by_adset до цента, тому суми наближені. Прапорець діє незалежно від рішень по адсетах.</div></div></div>`;
+      ${C.perAccount.length > 1 ? `<div class="nums">${C.perAccount.map(p => `<span>${esc(p.account)}: період ≈ <b class="mono">${F.usd(p.period)}</b>, весь експорт ≈ <b class="mono">${F.usd(p.allExport)}</b></span>`).join('')}</div>` : ''}
+      <div class="src">≈ Джерело - country_breakdown. Він не збігається з daily_by_adset до цента, тому суми наближені. Прапорець діє незалежно від рішень по адсетах.</div>${missing}</div></div>`;
     if (el._html === html) return;
     el._html = html; el.innerHTML = html;
   }
@@ -1291,7 +1322,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
         <div class="kpi-sub">цільовий <b>${USD(D.targetCpa)}</b> (глобальний, ×${nf(2).format(M)}) · ${t.cpa !== null && D.targetCpa ? 'це <b>' + nf(2).format(t.cpa / D.targetCpa) + '×</b>' : 'н/д'}</div>
         <div class="kpi-sub">мін. бюджет навчання ~<b>${USD(D.learningBudgetPerDay, 0)}</b>/день</div></div>
       <div class="card"><div class="kpi-label">Платники</div><div class="kpi-value" data-fk="kpi-payers">${N(t.payers, 0)}</div>
-        <div class="kpi-sub">інсталів <b>${N(t.installs, 0)}</b> · CPI <b>${USD(t.cpi)}</b> (довідково)</div></div>`;
+        <div class="kpi-sub">інсталів <b>${N(t.installs, 0)}</b> · CPI (лише app_install) <b>${USD(t.cpi)}</b></div></div>`;
   }
 
   function renderCounts(D) {
@@ -1329,7 +1360,8 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
       { id: 'need', basic: true, r: 1, th: 'Потрібний множник', tip: 'Множник доходу, за якого прогнозний ROI = ціль: (1 + ціль) × spend / net revenue', cell: r => (r.neededMultiplier === null ? na : nf(3).format(r.neededMultiplier) + '×') },
       { id: 'gross', basic: false, r: 1, th: 'Gross ROI', cell: r => PCT(r.grossRoi) },
       { id: 'cpa', basic: true, r: 1, th: 'CPA', cell: r => USD(r.cpa) },
-      { id: 'cpaT', basic: true, r: 1, th: 'CPA / ціль', tip: 'CPA / глобальний цільовий CPA', cell: r => (r.cpaVsTarget === null ? na : nf(2).format(r.cpaVsTarget) + '×') },
+      { id: 'tgt', basic: true, r: 1, th: 'Ціль CPA', tip: 'Цільовий CPA, від якого рахуються смуги 1,3× і 2,0×. «власний» - з net на платника цього адсета (від ' + state.cfg.ownTargetMinPayers + ' платників); «середній» - по даних за період', cell: r => (r.targetCpa === null ? na : USD(r.targetCpa) + `<span class="tgt-kind">${esc(r.targetCpaKind)}</span>`) },
+      { id: 'cpaT', basic: true, r: 1, th: 'CPA / ціль', tip: 'CPA / цільовий CPA (власний або середній - див. колонку «Ціль CPA»)', cell: r => (r.cpaVsTarget === null ? na : nf(2).format(r.cpaVsTarget) + '×') },
       { id: 'cpi', basic: false, r: 1, th: 'CPI', tip: 'Довідково, лише для app_install: платять до встановлення', cell: r => (r.cpi === null && r.objective !== 'app_install' ? `<span class="na" title="${CPI_HINT}" style="cursor:help">н/д</span>` : USD(r.cpi)) },
       { id: 'ctr', basic: false, r: 1, th: 'CTR', cell: r => (r.ctr === null ? na : nf(2).format(r.ctr * 100) + '%') },
       { id: 'cpm', basic: false, r: 1, th: 'CPM', cell: r => USD(r.cpm) },
@@ -1405,7 +1437,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
     const { analysis, D } = res;
     const row = (lvl, s) => `<tr><td>${lvl}</td><td class="adset-name">${esc(s.key)}</td><td class="r">${USD(s.spend, 0)}</td><td class="r">${N(s.payers, 0)}</td><td class="r">${PCT(s.netRoi)}</td><td class="r">${PCT(s.grossRoi)}</td>
       <td class="r">${USD(s.cpa)}</td><td class="r">${s.cpa !== null && D.targetCpa ? nf(2).format(s.cpa / D.targetCpa) + '×' : '<span class="na">н/д</span>'}</td><td class="r">${USD(s.cpi)}</td><td class="r">${s.ctr === null ? '<span class="na">н/д</span>' : nf(2).format(s.ctr * 100) + '%'}</td></tr>`;
-    $('sumTbl').innerHTML = `<thead><tr><th>Рівень</th><th>Назва</th><th class="r">Spend</th><th class="r">Платн.</th><th class="r">Net ROI</th><th class="r">Gross ROI</th><th class="r">CPA</th><th class="r">CPA / глоб. ціль</th><th class="r">CPI</th><th class="r">CTR</th></tr></thead><tbody>`
+    $('sumTbl').innerHTML = `<thead><tr><th>Рівень</th><th>Назва</th><th class="r">Spend</th><th class="r">Платн.</th><th class="r">Net ROI</th><th class="r">Gross ROI</th><th class="r">CPA</th><th class="r">CPA / глоб. ціль</th><th class="r" title="CPI лише по рядках app_install; немає таких рядків - н/д">CPI</th><th class="r">CTR</th></tr></thead><tbody>`
       + analysis.byChannel.map(s => row('Канал', s)).join('') + analysis.byAccount.map(s => row('Акаунт', s)).join('')
       + `</tbody><tfoot>${row('Всього', Object.assign({}, analysis.total, { key: '' }))}</tfoot>`;
     $('sumTbl').querySelectorAll('tbody tr, tfoot tr').forEach(tr => tr.querySelectorAll('td.r').forEach((td, i) => { td.dataset.fk = 'sum|' + tr.cells[0].textContent + '|' + tr.cells[1].textContent + '|' + i; }));
@@ -1439,8 +1471,8 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
     const mx = nf(2).format(C.ltvMultiplier);
     $('rulesText').innerHTML = `<ul class="rules">
       <li><b>Подія оптимізації.</b> Для web_quiz_purchase це платники, для app_install - інстали. «≥ ${C.eventsThreshold} подій» означає, що адсет вийшов з навчання. Скрізь одне число.</li>
-      <li><b>Прогнозний net ROI</b> = net revenue × множник (зараз ${mx}) / spend - 1. Множник 1.0 - лише перша оплата. Колонка «Потрібний множник» показує, який множник дав би рівно ${p(C.targetNetRoi)}.</li>
-      <li><b>Цільовий CPA</b> = (прогнозний net revenue / платники) / ${nf(2).format(1 + C.targetNetRoi)}, глобально за період.</li>
+      <li><b>Прогнозний net ROI</b> = net revenue × множник (зараз ${mx}) / spend - 1. Множник 1,0 - лише перша оплата (базове припущення), «свій» - якщо знаєте реальний множник доходу з продовженнями. Колонка «Потрібний множник» показує, який множник дав би рівно ${p(C.targetNetRoi)}.</li>
+      <li><b>Цільовий CPA адсета</b> = (його прогнозний net revenue / платники) / ${nf(2).format(1 + C.targetNetRoi)} - «власний», якщо в нього ≥ ${C.ownTargetMinPayers} платників за період; інакше «середній»: так само, але по всіх адсетах за період. Смуги CPA (${C.watchCpaMultiple}× і ${C.stopCpaMultiple}×) рахуються від того, що використано (колонка «Ціль CPA»). STOP-б (0 платників) і мінімальний бюджет навчання - завжди від середнього.</li>
       <li><b>STOP</b> (тільки два випадки): CPA ≥ ${C.stopCpaMultiple}× цільового і подій ≥ ${C.eventsThreshold}; або витрачено ≥ ${C.stopNoPayerSpendMultiple}× цільового CPA і 0 платників (для зрілого адсета - ще й перевірити трекінг). Дія: вимкнути цю версію, перезапустити з іншою оптимізацією чи креативом; для app_install - з оптимізацією на покупку.</li>
       <li><b>WATCH</b>: (а) подій &lt; ${C.eventsThreshold} - ще вчиться, нічого не міняти, бюджет на мінімумі для навчання (${C.eventsThreshold} × цільовий CPA / ${C.learningWindowDays}); (б) подій ≥ ${C.eventsThreshold} і CPA від ${C.watchCpaMultiple}× до ${C.stopCpaMultiple}× цільового, або прогнозний ROI &lt; 0 - оптимізувати: бюджет -${C.optimizeBudgetCutPct}%, нові креативи; (в) подій ≥ ${C.eventsThreshold}, 0 платників, spend ще менше за ${C.stopNoPayerSpendMultiple}× цільового CPA - є події, але ще немає платників, рано судити.</li>
       <li><b>SCALE</b>: прогнозний net ROI ≥ ${p(C.targetNetRoi)}, подій ≥ ${C.eventsThreshold} і немає прапорця ↓. Стартовий крок +${C.scaleStepPct}% бюджету на день; якщо CPA стабільний 2-3 дні, можна швидше, якщо росте - гальмувати.</li>
@@ -1449,7 +1481,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
       <li><b>Прапорець ↓</b> ніколи не дає STOP і не змінює статус, лише блокує SCALE. Спрацьовує, якщо сирий net ROI адсета впав гірше за медіану падіння інших активних адсетів на ≥ ${C.trendRoiGapPp} п.п. (так відокремлюємо ринок чи сезон від проблеми адсета), або CTR упав на ≥ ${p(C.trendCtrDrop)}. У поясненні - темп падіння й скільки тижнів до цілі та до беззбитку. Дія: оновити креативи. ΔCPM довідковий: виріс у всіх - ринок, CTR упав в одного - креатив.</li>
       <li><b>Динаміка</b> - порівняння з попереднім періодом такої самої довжини. Новий адсет: «н/д», позначка «новий», без ↓. Неповний попередній період рахується з наявного днів (позначка «6/7 дн.»); менше ${C.minPrevDays} днів - «н/д».</li>
       <li><b>Неактивний</b> адсет (немає рядків в останні ${C.inactiveLastDays} дн. періоду) статусу не отримує і винесений в окремий блок.</li>
-      <li><b>COMPLIANCE</b>: будь-які витрати на US в A1_WW_noUS (за country_breakdown) - червоний банер із сумою за період і за весь експорт, незалежно від рішень.</li></ul>`;
+      <li><b>COMPLIANCE</b>: будь-які витрати на US в акаунтах із забороною US (за country_breakdown) - червоний банер із сумою за період і за весь експорт, незалежно від рішень. Такими вважаються акаунти, у назві яких є «noUS» (без урахування регістру), і акаунти, вказані вручну в панелі порогів. Якщо таких акаунтів немає - «перевірка не застосовується»; акаунт, якого немає в даних, не вважається «чистим».</li></ul>`;
     $('limits').innerHTML = `<ul class="rules">
       <li><b>Статуси - рекомендації.</b> Інструмент нічого не вимикає і не змінює в кабінетах сам.</li>
       <li><b>Мала вибірка.</b> Адсети з подіями менше порога лише «вчаться»; їхній ROI і CPA - шум (приклад: lymph_test_07, 2 дні).</li>
@@ -1626,6 +1658,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
   window.__loadSheet = loadFromSheet;
 
   function wireInput() {
+    $('complAcc').onchange = () => { state.complianceAccounts = $('complAcc').value; render(); };
     $('btnSheet').onclick = () => loadFromSheet($('sheetUrl').value);
     $('sheetUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); loadFromSheet($('sheetUrl').value); } });
     const wireZone = (zoneId, fileId, hint) => {

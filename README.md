@@ -29,8 +29,8 @@ All aggregates are sum / sum over the selected period (never an average of daily
 
 - Net ROI = net revenue / spend - 1
 - CPA (cost per payer) = spend / payers
-- CPI = spend / installs, shown only for `campaign_objective = app_install` adsets; for web-funnel adsets it is "n/a" (payment happens before the install)
-- Target CPA (for +30% net ROI) = (net revenue per payer) / 1.3, calculated globally for the period
+- CPI = spend / installs of `campaign_objective = app_install` rows only. For web-funnel adsets it is "n/a" (payment happens before the install); in the totals it is calculated from the app_install rows only, and "n/a" if there are none
+- Target CPA (for +30% net ROI) = (net revenue per payer) / 1.3. Each adset with at least 10 payers in the period gets its **own** target from its own net revenue per payer; adsets with fewer payers use the **average** target (all adsets together, for the period). The CPA bands below (1.3x and 2.0x) are measured against whichever target was used, and the table shows which one ("own" / "average"). The zero-payer stop-loss and the minimum learning budget always use the average target.
 - Dynamics compare the period with the previous period of the same length
 
 ## Status rules in plain words
@@ -55,9 +55,11 @@ The optimisation event is *payers* for `web_quiz_purchase` campaigns and *instal
 
 **Inactive adsets** are listed in a separate block with the status "inactive" and no decision: those with rows in the period but none on its last day, and those with no rows at all in the period (for example spend only in the previous period). For the latter the block shows the channel, the last date they spent, and spend and net ROI for the previous period. An adset that starts only after the period ends is not shown as inactive.
 
-**LTV multiplier.** The default is 1.0, so forecast ROI equals net ROI. A toggle (1.0 / 1.3 / custom) lets you see what happens if later rebills raise revenue per payer; the page shows the multiplier each adset would need to reach +30%.
+**LTV multiplier.** Two choices: "1.0x" and "own" (a custom value).
 
-**Compliance.** Any spend in the US inside the account that must have none is shown as a red banner with the amount, regardless of the status.
+1,0 — лише перша оплата (базове припущення). "Свій" — якщо знаєте реальний множник доходу з продовженнями. Скільки потрібно кожному адсету до +30% — колонка "Потрібний множник".
+
+**Compliance.** Any spend in the US inside an account that must have none is shown as a red banner with the amount, regardless of the status. Such accounts are found by name (the name contains "noUS", case-insensitive); you can also list accounts by hand (comma-separated) in the thresholds panel. If there are no such accounts the page says "no accounts with a US ban found - the check does not apply" instead of claiming there is no spend; an account you typed that is not in the data is reported as missing, never as clean.
 
 Statuses are recommendations for a human, not automatic actions.
 
