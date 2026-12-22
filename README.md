@@ -49,11 +49,11 @@ The optimisation event is *payers* for `web_quiz_purchase` campaigns and *instal
 - **SCALE**
   - forecast net ROI is at least **+30%**, at least 50 events, and the adset is not flagged ↓. Suggested step: +20% budget, faster if CPA stays stable for 2-3 days, slower if it rises.
 - **KEEP**
-  - everything else with at least 50 events.
+  - everything else with at least 50 events: in profit but below the target, or above the target but flagged ↓.
 
 **↓ flag (trend).** An adset gets ↓ when its ROI fell by at least 10 percentage points more than the median of the other active adsets, or its CTR fell by 30% or more. The flag never creates a STOP; it only blocks SCALE.
 
-**Inactive adsets** are listed in a separate block with the status "inactive" and no decision: those with rows in the period but none on its last day, and those with no rows at all in the period (for example spend only in the previous period). For the latter the block shows the channel, the last date they spent, and spend and net ROI for the previous period. An adset that starts only after the period ends is not shown as inactive.
+**Inactive adsets** have no spend on the last day of the period or none in the period at all; they get no status and are shown in a separate block. That covers adsets with rows in the period but none on its last day, and those with no rows at all in the period (for example spend only in the previous period). For the latter the block shows the channel, the last date they spent, and spend and net ROI for the previous period. An adset that starts only after the period ends is not shown as inactive.
 
 **LTV multiplier.** Two choices: "1.0x" and "own" (a custom value).
 
@@ -65,7 +65,8 @@ Statuses are recommendations for a human, not automatic actions.
 
 ## Limits
 
+- Guides, not exact lines: even with 50 events CPA varies by roughly ±14% by chance, so the 1.3x and 2x bands are guides; that is why there is a WATCH band between KEEP and STOP.
 - Small samples: the 50-event threshold is a rule of thumb, not a statistical test.
 - No rebills or LTV in the data; the multiplier is an assumption you set.
 - No revenue by country; platform attribution is taken as reported.
-- Data is entered by hand (CSV, paste or a public Sheet link), not through ad-platform APIs.
+- Data comes in through CSV, a paste from a spreadsheet, or a Google Sheet link (access "Anyone with the link"), not through ad-platform APIs.
