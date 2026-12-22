@@ -636,12 +636,14 @@ details.card > summary > *:not(h2) { min-width: 0; }
   const SUM_FIELDS = NUMERIC_DAILY;
 
   function sumRows(rows) {
-    const s = { rows: rows.length, events: 0 };
+    // app_spend / app_installs: лише рядки app_install - з них рахується CPI (у web-воронці оплата до інсталу, тож CPI там не рахується)
+    const s = { rows: rows.length, events: 0, app_spend: 0, app_installs: 0 };
     SUM_FIELDS.forEach(f => { s[f] = 0; });
     const days = new Set();
     for (const r of rows) {
       SUM_FIELDS.forEach(f => { s[f] += r[f]; }); days.add(r.date);
       s.events += eventOf(r); // подія оптимізації: app_install -> installs, інакше payers
+      if (r.campaign_objective === 'app_install') { s.app_spend += r.spend_usd; s.app_installs += r.installs; }
     }
     s.days = days.size;
     return s;
@@ -662,7 +664,8 @@ details.card > summary > *:not(h2) { min-width: 0; }
       netRoi: s.spend_usd === 0 ? null : s.revenue_net_usd / s.spend_usd - 1,
       grossRoi: s.spend_usd === 0 ? null : s.revenue_gross_usd / s.spend_usd - 1,
       cpa: div(s.spend_usd, s.payers),
-      cpi: div(s.spend_usd, s.installs),
+      cpi: div(s.spend_usd, s.installs), // зведення (усього / канал / акаунт): як у брифі, spend / installs усіх рядків
+      cpiApp: div(s.app_spend, s.app_installs), // лише рядки app_install; на рівні адсета саме він іде в `cpi`
       ctr: div(s.clicks, s.impressions),
       cpm: s.impressions === 0 ? null : s.spend_usd / s.impressions * 1000,
       netPerPayer: div(s.revenue_net_usd, s.payers)
@@ -704,23 +707,40 @@ details.card > summary > *:not(h2) { min-width: 0; }
       const ps = oldBy.has(adset) ? sumRows(oldBy.get(adset)) : null;
       const pm = ps ? metrics(ps) : null;
       const first = meta.get(adset);
-      out.push(Object.assign({
+      out.push(Object.assign({}, m, {
         adset, channel: first.channel, account: first.account, objective: first.campaign_objective,
         prev: pm,
         prevDays: ps ? ps.days : 0, prevLength: prevLen, prevComplete: ps ? ps.days >= prevLen : false,
         lastDate: rs.reduce((x, r) => (r.date > x ? r.date : x), ''),
-        dynamics: pm ? dynamics(m, pm) : { netRoiDeltaPp: null, ctrRelChange: null, cpmRelChange: null }
-      }, m));
+        dynamics: pm ? dynamics(m, pm) : { netRoiDeltaPp: null, ctrRelChange: null, cpmRelChange: null },
+        cpi: m.cpiApp // CPI адсета лише для app_install; для web - н/д (у web-воронці оплата до інсталу)
+      }));
     }
     return out.sort((a, b) => a.account.localeCompare(b.account) || a.adset.localeCompare(b.adset));
   }
 
-  // Адсети, що є в даних, але без жодного рядка у вибраному періоді.
+  // Адсети, що є в даних, але без жодного рядка у вибраному періоді (витрачали раніше, у т. ч. лише в попередньому).
+  // Для кожного: канал, акаунт, ціль, останній рядок, остання дата з витратами і метрики за попередній період (null, якщо там рядків не було).
   function inactiveAdsets(rows, period) {
     const active = new Set(rows.filter(r => inPeriod(r, period)).map(r => r.adset));
-    const last = new Map(), meta = new Map();
-    rows.forEach(r => { if (!last.has(r.adset) || r.date > last.get(r.adset)) last.set(r.adset, r.date); if (!meta.has(r.adset)) meta.set(r.adset, r); });
-    return [...last].filter(([a]) => !active.has(a)).map(([adset, lastDate]) => ({ adset, channel: meta.get(adset).channel, account: meta.get(adset).account, lastDate }));
+    const prevP = previousPeriod(period);
+    const byAdset = groupBy(rows, r => r.adset);
+    const out = [];
+    for (const [adset, rs] of byAdset) {
+      if (active.has(adset)) continue;
+      // лише адсети, що вже працювали до періоду; той, що стартував після його кінця, ще не запущений, а не «неактивний»
+      const upTo = rs.filter(r => r.date <= period.end);
+      if (!upTo.some(r => r.date < period.start)) continue;
+      const first = rs[0], spent = upTo.filter(r => r.spend_usd > 0);
+      const lastOf = list => list.reduce((x, r) => (r.date > x ? r.date : x), '');
+      const prevRows = rs.filter(r => inPeriod(r, prevP));
+      out.push({
+        adset, channel: first.channel, account: first.account, objective: first.campaign_objective,
+        lastDate: lastOf(upTo), lastSpendDate: spent.length ? lastOf(spent) : null,
+        prev: prevRows.length ? Object.assign({ days: new Set(prevRows.map(r => r.date)).size }, metrics(sumRows(prevRows))) : null
+      });
+    }
+    return out.sort((a, b) => b.lastDate.localeCompare(a.lastDate) || a.adset.localeCompare(b.adset));
   }
 
   // Зведення по ключу (channel / account / усього)
@@ -936,9 +956,11 @@ details.card > summary > *:not(h2) { min-width: 0; }
       if (isInactive(a)) {
         inactive.push({
           adset: a.adset, channel: a.channel, account: a.account, objective: a.objective,
-          lastDate: a.lastDate, days: a.days, spend: a.spend, payers: a.payers, events: a.events,
+          status: 'неактивний', noRowsInPeriod: false,
+          lastDate: a.lastDate, lastSpendDate: a.lastDate, days: a.days, spend: a.spend, payers: a.payers, events: a.events,
           netRoi: a.netRoi, cpa: a.cpa,
-          note: `Немає рядків після ${a.lastDate} (в останні ${C.inactiveLastDays} дн. періоду до ${period.end}) - статусу немає.`
+          prevSpend: a.prev ? a.prev.spend : null, prevNetRoi: a.prev ? a.prev.netRoi : null, prevPayers: a.prev ? a.prev.payers : null,
+          note: `Немає рядків після ${a.lastDate} (в останні ${C.inactiveLastDays} дн. періоду до ${period.end}) - статусу рішення немає.`
         });
         continue;
       }
@@ -1050,6 +1072,19 @@ details.card > summary > *:not(h2) { min-width: 0; }
       });
     }
 
+    // Адсети без жодного рядка в періоді (витрачали раніше, напр. лише в попередньому періоді): не зникають, а йдуть у «неактивні»
+    // з цифрами за попередній період. У зведення за період вони не входять (там для них немає рядків).
+    for (const a of (analysis.inactive || [])) {
+      const p = a.prev;
+      inactive.push({
+        adset: a.adset, channel: a.channel, account: a.account, objective: a.objective,
+        status: 'неактивний', noRowsInPeriod: true,
+        lastDate: a.lastDate, lastSpendDate: a.lastSpendDate, days: 0, spend: 0, payers: 0, events: 0, netRoi: null, cpa: null,
+        prevSpend: p ? p.spend : null, prevNetRoi: p ? p.netRoi : null, prevPayers: p ? p.payers : null,
+        note: `У періоді ${period.start} - ${period.end} немає жодного рядка. ${a.lastSpendDate ? 'Востаннє витрачав ' + a.lastSpendDate + '.' : 'Витрат у даних немає.'}${p ? '' : ' У попередньому періоді рядків теж немає.'} Статусу рішення немає.`
+      });
+    }
+
     const counts = { SCALE: 0, KEEP: 0, WATCH: 0, STOP: 0 };
     rows.forEach(r => { counts[r.status]++; });
 
@@ -1081,6 +1116,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
   const nf = d => new Intl.NumberFormat('uk-UA', { minimumFractionDigits: d, maximumFractionDigits: d });
   const N = (v, d) => (v === null || v === undefined ? '<span class="na">н/д</span>' : nf(d).format(v));
   const USD = (v, d) => (v === null || v === undefined ? '<span class="na">н/д</span>' : '$' + nf(d === undefined ? 2 : d).format(v));
+  const CPI_HINT = 'у web-воронці оплата до інсталу';
   const PCT = (v, d) => (v === null || v === undefined ? '<span class="na">н/д</span>' : '<span class="' + (v < 0 ? 'neg' : '') + '">' + (v > 0 ? '+' : '') + nf(d === undefined ? 2 : d).format(v * 100) + '%</span>');
   const PP = v => (v === null || v === undefined ? '<span class="na">н/д</span>' : '<span class="' + (v < 0 ? 'neg' : '') + '">' + (v > 0 ? '+' : '') + nf(1).format(v) + '</span>');
   const SYM = { SCALE: '▲', KEEP: '●', WATCH: '◐', STOP: '■', COMPLIANCE: '!' };
@@ -1294,7 +1330,7 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
       { id: 'gross', basic: false, r: 1, th: 'Gross ROI', cell: r => PCT(r.grossRoi) },
       { id: 'cpa', basic: true, r: 1, th: 'CPA', cell: r => USD(r.cpa) },
       { id: 'cpaT', basic: true, r: 1, th: 'CPA / ціль', tip: 'CPA / глобальний цільовий CPA', cell: r => (r.cpaVsTarget === null ? na : nf(2).format(r.cpaVsTarget) + '×') },
-      { id: 'cpi', basic: false, r: 1, th: 'CPI', tip: 'Довідково: платять до встановлення', cell: r => USD(r.cpi) },
+      { id: 'cpi', basic: false, r: 1, th: 'CPI', tip: 'Довідково, лише для app_install: платять до встановлення', cell: r => (r.cpi === null && r.objective !== 'app_install' ? `<span class="na" title="${CPI_HINT}" style="cursor:help">н/д</span>` : USD(r.cpi)) },
       { id: 'ctr', basic: false, r: 1, th: 'CTR', cell: r => (r.ctr === null ? na : nf(2).format(r.ctr * 100) + '%') },
       { id: 'cpm', basic: false, r: 1, th: 'CPM', cell: r => USD(r.cpm) },
       { id: 'dRoi', basic: true, r: 1, dyn: true, th: 'Δ ROI, п.п.', tip: 'Різниця сирого net ROI до попереднього періоду', cell: r => PP(r.trend.roiDeltaPp) + trendCell(r) },
@@ -1342,11 +1378,11 @@ window.__SAMPLE__ = {"daily":"date,channel,account,adset,campaign_objective,spen
     $('tbl').parentElement.classList.toggle('capped', rows.length > 10);
     fitWhy();
 
-    $('inactiveBox').innerHTML = D.inactive.length ? `<h2 style="margin-top:22px">Неактивні <span class="muted" style="font-weight:400;font-size:13px">- без статусу</span></h2>
-      <div class="tbl-wrap"><table><thead><tr><th>Адсет</th><th class="r">Останній рядок</th><th class="r">Днів у періоді</th><th class="r">Spend</th><th class="r">Платн.</th><th class="r">Net ROI</th><th class="r">CPA</th><th>Примітка</th></tr></thead><tbody>`
-      + D.inactive.map(a => `<tr><td class="adset-name">${esc(a.adset)}<span class="adset-sub">${esc(a.channel)} · ${esc(a.account)}</span></td><td class="r">${esc(a.lastDate)}</td><td class="r">${a.days}</td>
-        <td class="r">${USD(a.spend, 0)}</td><td class="r">${N(a.payers, 0)}</td><td class="r">${PCT(a.netRoi)}</td><td class="r">${USD(a.cpa)}</td><td class="muted">${esc(a.note)}</td></tr>`).join('')
-      + `</tbody></table></div><div class="muted" style="margin-top:6px;font-size:12px">Їхній spend входить у зведення й загальні цифри, але не в лічильники рішень і не в медіану для прапорця ↓.</div>` : '';
+    $('inactiveBox').innerHTML = D.inactive.length ? `<h2 style="margin-top:22px">Неактивні <span class="muted" style="font-weight:400;font-size:13px">- статус рішення не ставиться</span></h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Адсет</th><th>Статус</th><th class="r">Останній рядок</th><th class="r">Востаннє витрачав</th><th class="r">Spend, попер. період</th><th class="r">Net ROI, попер. період</th><th class="r">Днів у періоді</th><th class="r">Spend у періоді</th><th class="r">Платн.</th><th class="r">Net ROI у періоді</th><th class="r">CPA</th><th>Примітка</th></tr></thead><tbody>`
+      + D.inactive.map(a => `<tr><td class="adset-name">${esc(a.adset)}<span class="adset-sub">${esc(a.channel)} · ${esc(a.account)}</span></td><td><span class="badge NONE">неактивний</span></td><td class="r">${esc(a.lastDate)}</td><td class="r">${a.lastSpendDate ? esc(a.lastSpendDate) : '<span class="na">н/д</span>'}</td>
+        <td class="r">${USD(a.prevSpend, 0)}</td><td class="r">${PCT(a.prevNetRoi)}</td><td class="r">${a.days}</td><td class="r">${USD(a.spend, 0)}</td><td class="r">${N(a.payers, 0)}</td><td class="r">${PCT(a.netRoi)}</td><td class="r">${USD(a.cpa)}</td><td class="muted">${esc(a.note)}</td></tr>`).join('')
+      + `</tbody></table></div><div class="muted" style="margin-top:6px;font-size:12px">Spend адсетів із рядками в періоді входить у зведення й загальні цифри, але не в лічильники рішень і не в медіану для прапорця ↓. Адсети без жодного рядка в періоді показано за попередній період; у зведення за період вони не входять.</div>` : '';
   }
 
   // Ширина пояснень = видима ширина таблиці: на вузькому екрані текст не тікає за край, а прокручується разом із рядком лише потрібне

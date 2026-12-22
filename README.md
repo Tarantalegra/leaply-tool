@@ -29,6 +29,7 @@ All aggregates are sum / sum over the selected period (never an average of daily
 
 - Net ROI = net revenue / spend - 1
 - CPA (cost per payer) = spend / payers
+- CPI = spend / installs, shown only for `campaign_objective = app_install` adsets; for web-funnel adsets it is "n/a" (payment happens before the install)
 - Target CPA (for +30% net ROI) = (net revenue per payer) / 1.3, calculated globally for the period
 - Dynamics compare the period with the previous period of the same length
 
@@ -52,7 +53,7 @@ The optimisation event is *payers* for `web_quiz_purchase` campaigns and *instal
 
 **↓ flag (trend).** An adset gets ↓ when its ROI fell by at least 10 percentage points more than the median of the other active adsets, or its CTR fell by 30% or more. The flag never creates a STOP; it only blocks SCALE.
 
-**Inactive adsets** (rows in the period, but none on its last day) are listed in a separate block without a status.
+**Inactive adsets** are listed in a separate block with the status "inactive" and no decision: those with rows in the period but none on its last day, and those with no rows at all in the period (for example spend only in the previous period). For the latter the block shows the channel, the last date they spent, and spend and net ROI for the previous period. An adset that starts only after the period ends is not shown as inactive.
 
 **LTV multiplier.** The default is 1.0, so forecast ROI equals net ROI. A toggle (1.0 / 1.3 / custom) lets you see what happens if later rebills raise revenue per payer; the page shows the multiplier each adset would need to reach +30%.
 
