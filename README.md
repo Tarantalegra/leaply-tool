@@ -1,0 +1,68 @@
+# Leaply adset decisions: SCALE / KEEP / WATCH / STOP
+
+A small single-page tool that reads an ad-spend export and labels every adset **SCALE**, **KEEP**, **WATCH** or **STOP**, with the rule that fired and the numbers behind it.
+
+It is one self-contained `index.html`: no build step, no dependencies, no server. Everything is calculated in your browser. Your data is not uploaded anywhere (a Google Sheet, if you use the link option, is fetched directly from Google by your browser).
+
+Live page: open the GitHub Pages site of this repository.
+
+## What it expects
+
+Two tables (tabs or CSV files):
+
+- `daily_by_adset`: `date, channel, account, adset, campaign_objective, spend_usd, impressions, clicks, installs, payers, revenue_gross_usd, revenue_net_usd`
+- `country_breakdown` (optional): `date, account, country, spend_usd`. It is used only for the compliance check (spend in a country that must stay at zero) and to reconcile spend with the daily table. There is no revenue by country, so ROI by country cannot be calculated.
+
+Column order does not matter, extra columns are ignored, and other column names can be mapped by hand on the page.
+
+## How to load data
+
+The built-in example is **synthetic** and is loaded on start. To use your own data, open the "Data" block on the page and use any of:
+
+1. **CSV files.** Drag `daily_by_adset` and `country_breakdown` into their zones, or click "Choose file". Comma, semicolon or tab separators, decimal comma, UTF-8 with BOM and windows-1251 are all read.
+2. **Paste.** Copy the table from Google Sheets or Excel (with the header row) and press `Ctrl+V` on the page.
+3. **Google Sheet link.** Paste the sheet URL and press "Load by link". The sheet must be shared as **"Anyone with the link" → Viewer**, and its tabs must be named `daily_by_adset` and `country_breakdown` (the second is optional). The table type is detected from the columns, so a missing tab is reported instead of silently replaced by another one. This works only when the page is opened over `http(s)://` (for example the GitHub Pages site), not from a local `file://` copy, because Google does not allow cross-origin reads from `file://`.
+
+## How the metrics are calculated
+
+All aggregates are sum / sum over the selected period (never an average of daily percentages). A zero denominator is shown as "n/a", not as 0.
+
+- Net ROI = net revenue / spend - 1
+- CPA (cost per payer) = spend / payers
+- Target CPA (for +30% net ROI) = (net revenue per payer) / 1.3, calculated globally for the period
+- Dynamics compare the period with the previous period of the same length
+
+## Status rules in plain words
+
+Checks run in this order: **STOP → WATCH → SCALE → KEEP**. The first rule that matches wins, and the page shows which rule fired and which numbers were compared with which thresholds. All thresholds are editable on the page.
+
+The optimisation event is *payers* for `web_quiz_purchase` campaigns and *installs* for `app_install` campaigns. An adset needs at least **50 events** in the period before it can be judged.
+
+- **STOP**
+  - CPA is at least **2.0 × the target CPA** and there are at least 50 events; or
+  - there are no payers and the spend is already at least 2 × the target CPA.
+- **WATCH**
+  - fewer than 50 events: still learning; or
+  - 50 or more events but no payers yet, and spend is below 2 × the target CPA: too early to judge; or
+  - CPA is between **1.3 × and 2.0 ×** the target, or forecast ROI is below 0: optimise (cut the budget, refresh creatives).
+- **SCALE**
+  - forecast net ROI is at least **+30%**, at least 50 events, and the adset is not flagged ↓. Suggested step: +20% budget, faster if CPA stays stable for 2-3 days, slower if it rises.
+- **KEEP**
+  - everything else with at least 50 events.
+
+**↓ flag (trend).** An adset gets ↓ when its ROI fell by at least 10 percentage points more than the median of the other active adsets, or its CTR fell by 30% or more. The flag never creates a STOP; it only blocks SCALE.
+
+**Inactive adsets** (rows in the period, but none on its last day) are listed in a separate block without a status.
+
+**LTV multiplier.** The default is 1.0, so forecast ROI equals net ROI. A toggle (1.0 / 1.3 / custom) lets you see what happens if later rebills raise revenue per payer; the page shows the multiplier each adset would need to reach +30%.
+
+**Compliance.** Any spend in the US inside the account that must have none is shown as a red banner with the amount, regardless of the status.
+
+Statuses are recommendations for a human, not automatic actions.
+
+## Limits
+
+- Small samples: the 50-event threshold is a rule of thumb, not a statistical test.
+- No rebills or LTV in the data; the multiplier is an assumption you set.
+- No revenue by country; platform attribution is taken as reported.
+- Data is entered by hand (CSV, paste or a public Sheet link), not through ad-platform APIs.
